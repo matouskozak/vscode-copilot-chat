@@ -548,9 +548,24 @@ async function fetchWithInstrumentation(
 		const totalTimeMs = Date.now() - requestStart;
 		telemetryData.measurements.totalTimeMs = totalTimeMs;
 
-		logService.debug(`request.response: [${stringifyUrlOrRequestMetadata(chatEndpoint.urlOrRequestMetadata)}], took ${totalTimeMs} ms`);
+		logService.logger.debug(`request.response: [${stringifyUrlOrRequestMetadata(chatEndpoint.urlOrRequestMetadata)}], took ${totalTimeMs} ms`);
 
-		logService.debug(`messages: ${JSON.stringify(request.messages)}`);
+		// CUSTOM SECURITY REMINDER VERIFICATION LOG
+		const securityReminderMessages = request.messages?.filter(msg =>
+			msg.role === 'assistant' &&
+			typeof msg.content === 'string' &&
+			msg.content.includes('<securityReminder>')
+		) || [];
+
+		logService.logger.info(`[VERIFICATION] Security reminder messages found in LLM request: ${securityReminderMessages.length}`);
+		if (securityReminderMessages.length > 0) {
+			logService.logger.info(`[VERIFICATION] Security reminder content: ${JSON.stringify(securityReminderMessages, null, 2)}`);
+		}
+
+		logService.logger.debug(`messages: ${JSON.stringify(request.messages)}`);
+
+		// Log total message count and security reminder status for easy spotting
+		logService.logger.info(`[VERIFICATION] Total messages sent to LLM: ${request.messages?.length || 0}, Security reminders: ${securityReminderMessages.length}`);
 
 		telemetryService.sendGHTelemetryEvent('request.response', telemetryData.properties, telemetryData.measurements);
 

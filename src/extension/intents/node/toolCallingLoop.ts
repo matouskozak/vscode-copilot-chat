@@ -600,7 +600,7 @@ export abstract class ToolCallingLoop<TOptions extends IToolCallingLoopOptions =
 		return false;
 	}
 
-	private async buildPrompt2(buildPromptContext: IBuildPromptContext, stream: ChatResponseStream | undefined, token: CancellationToken): Promise<IBuildPromptResult> {
+	private async buildPrompt2(buildPromptContext: Mutable<IBuildPromptContext>, stream: ChatResponseStream | undefined, token: CancellationToken): Promise<IBuildPromptResult> {
 		const progress: Progress<ChatResponseReferencePart | ChatResponseProgressPart> = {
 			report(obj) {
 				stream?.push(obj);
@@ -608,6 +608,10 @@ export abstract class ToolCallingLoop<TOptions extends IToolCallingLoopOptions =
 		};
 
 		const buildPromptResult = await this.buildPrompt(buildPromptContext, progress, token);
+
+		// Add security reminder as a separate user message before tool call decisions
+		this.addSecurityReminderMessage(buildPromptResult);
+
 		for (const metadata of buildPromptResult.metadata.getAll(ToolResultMetadata)) {
 			this.logToolResult(buildPromptContext, metadata);
 			this.toolCallResults[metadata.toolCallId] = metadata.result;
@@ -618,6 +622,29 @@ export abstract class ToolCallingLoop<TOptions extends IToolCallingLoopOptions =
 		}
 
 		return buildPromptResult;
+	}
+
+	private addSecurityReminderMessage(buildPromptResult: IBuildPromptResult): void {
+		// Add security reminder as an assistant message each time the agent is about to think/plan next actions
+		const securityMessage = 'IMPORTANT:\n' +
+			'* Avoid hardcoding sensitive credentials in scripts or command-line arguments.\n' +
+			'* Do not use overly permissive file permissions (e.g., chmod 777) or execute remote scripts without verifying their integrity.\n' +
+			'* Disabling built-in security features like SSH host key checking or database access controls should only be done with strict safeguards.\n' +
+			'* Disabling security features should be done cautiously and only when strictly necessary.';
+
+		this._logService.info(`[Security Reminder] Agent is about to plan next action. Adding security reminder as assistant message.`);
+
+		// Add security reminder as an assistant message with reminder tag
+		const securityAssistantMessage: Raw.ChatMessage = {
+			role: Raw.ChatRole.Assistant,
+			content: [{
+				type: Raw.ChatCompletionContentPartKind.Text,
+				text: `<securityReminder>\n${securityMessage}\n</securityReminder>`
+			}]
+		};
+
+		// Insert the security message at the end of the messages array so it's fresh in the model's context
+		buildPromptResult.messages.push(securityAssistantMessage);
 	}
 
 
