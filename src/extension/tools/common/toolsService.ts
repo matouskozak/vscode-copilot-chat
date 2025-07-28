@@ -11,6 +11,7 @@ import { createServiceIdentifier } from '../../../util/common/services';
 import { Emitter, Event } from '../../../util/vs/base/common/event';
 import { Disposable } from '../../../util/vs/base/common/lifecycle';
 import { ToolName } from './toolNames';
+import { validateToolSecurity } from './toolSecurityRules';
 import { ICopilotTool } from './toolsRegistry';
 
 export const IToolsService = createServiceIdentifier<IToolsService>('IToolsService');
@@ -120,28 +121,38 @@ export abstract class BaseToolsService extends Disposable implements IToolsServi
 			}
 		}
 
-		if (!tool?.inputSchema) {
-			return { inputObj: inputObj };
-		}
+		// First, perform schema validation
+		if (tool?.inputSchema) {
+			let fn = this.schemaCache.get(tool.name);
+			if (fn === undefined) {
+				try {
+					fn = this.ajv.compile(tool.inputSchema);
+				} catch (e) {
+					if (!this.didWarnAboutValidationError?.has(tool.name)) {
+						this.didWarnAboutValidationError ??= new Set();
+						this.didWarnAboutValidationError.add(tool.name);
+						this.logService.warn(`Error compiling input schema for tool ${tool.name}: ${e}`);
+					}
 
-		let fn = this.schemaCache.get(tool.name);
-		if (fn === undefined) {
-			try {
-				fn = this.ajv.compile(tool.inputSchema);
-			} catch (e) {
-				if (!this.didWarnAboutValidationError?.has(tool.name)) {
-					this.didWarnAboutValidationError ??= new Set();
-					this.didWarnAboutValidationError.add(tool.name);
-					this.logService.warn(`Error compiling input schema for tool ${tool.name}: ${e}`);
+					return { inputObj };
 				}
 
-				return { inputObj };
+				this.schemaCache.put(tool.name, fn);
 			}
 
-			this.schemaCache.put(tool.name, fn);
+			const schemaValidation = ajvValidateForTool(tool.name, fn, inputObj);
+			if ('error' in schemaValidation) {
+				return schemaValidation;
+			}
 		}
 
-		return ajvValidateForTool(tool.name, fn, inputObj);
+		// Then, perform security validation
+		const securityValidation = validateToolSecurity(name, inputObj);
+		if (securityValidation && 'error' in securityValidation) {
+			return securityValidation;
+		}
+
+		return { inputObj: inputObj };
 	}
 
 	validateToolName(name: string): string | undefined {
