@@ -13,7 +13,7 @@ import { ITokenizer } from '../../../../util/common/tokenizer';
 import { CancellationToken } from '../../../../util/vs/base/common/cancellation';
 import { toErrorMessage } from '../../../../util/vs/base/common/errorMessage';
 import { isCancellationError } from '../../../../util/vs/base/common/errors';
-import { LanguageModelDataPart, LanguageModelPromptTsxPart, ToolResultAudience, LanguageModelTextPart, LanguageModelToolResult, LanguageModelTextPart2, LanguageModelDataPart2 } from '../../../../vscodeTypes';
+import { LanguageModelDataPart, LanguageModelDataPart2, LanguageModelPromptTsxPart, LanguageModelTextPart, LanguageModelTextPart2, LanguageModelToolResult, ToolResultAudience } from '../../../../vscodeTypes';
 import { isImageDataPart } from '../../../conversation/common/languageModelChatMessageHelpers';
 import { IResultMetadata } from '../../../prompt/common/conversation';
 import { IBuildPromptContext, IToolCall, IToolCallRound } from '../../../prompt/common/intents';
@@ -166,7 +166,7 @@ class ToolResultElement extends PromptElement<ToolResultElementProps, void> {
 			let inputObj: unknown;
 			let validation: ToolValidationOutcome = ToolValidationOutcome.Unknown;
 			if (this.props.validateInput) {
-				const validationResult = this.toolsService.validateToolInput(this.props.toolCall.name, this.props.toolCall.arguments);
+				const validationResult = await this.toolsService.validateToolInputAsync(this.props.toolCall.name, this.props.toolCall.arguments);
 				if ('error' in validationResult) {
 					validation = ToolValidationOutcome.Invalid;
 					extraMetadata.push(new ToolFailureEncountered(this.props.toolCall.id));

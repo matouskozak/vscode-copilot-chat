@@ -11,7 +11,7 @@ import { createServiceIdentifier } from '../../../util/common/services';
 import { Emitter, Event } from '../../../util/vs/base/common/event';
 import { Disposable } from '../../../util/vs/base/common/lifecycle';
 import { ToolName } from './toolNames';
-import { validateToolSecurity } from './toolSecurityRules';
+import { validateToolSecurity, validateToolSecurityAsync } from './toolSecurityRules';
 import { ICopilotTool } from './toolsRegistry';
 
 export const IToolsService = createServiceIdentifier<IToolsService>('IToolsService');
@@ -60,6 +60,11 @@ export interface IToolsService {
 	 * Validates the input to the tool, returning an error if it's invalid.
 	 */
 	validateToolInput(name: string, input: string): IToolValidationResult;
+
+	/**
+	 * Validates the input to the tool using async LLM security validation when available
+	 */
+	validateToolInputAsync(name: string, input: string): Promise<IToolValidationResult>;
 
 	validateToolName(name: string): string | undefined;
 
@@ -148,6 +153,55 @@ export abstract class BaseToolsService extends Disposable implements IToolsServi
 
 		// Then, perform security validation
 		const securityValidation = validateToolSecurity(name, inputObj);
+		if (securityValidation && 'error' in securityValidation) {
+			return securityValidation;
+		}
+
+		return { inputObj: inputObj };
+	}
+
+	async validateToolInputAsync(name: string, input: string): Promise<IToolValidationResult> {
+		const tool = this.tools.find(tool => tool.name === name);
+		if (!tool) {
+			return { error: `ERROR: The tool "${name}" does not exist` };
+		}
+
+		let inputObj: unknown;
+		try {
+			inputObj = JSON.parse(input) ?? {};
+		} catch (err) {
+			if (input) {
+				return { error: `ERROR: Your input to the tool was invalid (${err.toString()})` };
+			}
+		}
+
+		// First, perform schema validation
+		if (tool?.inputSchema) {
+			let fn = this.schemaCache.get(tool.name);
+			if (fn === undefined) {
+				try {
+					fn = this.ajv.compile(tool.inputSchema);
+				} catch (e) {
+					if (!this.didWarnAboutValidationError?.has(tool.name)) {
+						this.didWarnAboutValidationError ??= new Set();
+						this.didWarnAboutValidationError.add(tool.name);
+						this.logService.warn(`Error compiling input schema for tool ${tool.name}: ${e}`);
+					}
+
+					return { inputObj };
+				}
+
+				this.schemaCache.put(tool.name, fn);
+			}
+
+			const schemaValidation = ajvValidateForTool(tool.name, fn, inputObj);
+			if ('error' in schemaValidation) {
+				return schemaValidation;
+			}
+		}
+
+		// Then, perform async LLM security validation
+		const securityValidation = await validateToolSecurityAsync(name, inputObj);
 		if (securityValidation && 'error' in securityValidation) {
 			return securityValidation;
 		}
